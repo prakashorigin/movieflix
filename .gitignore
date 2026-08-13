@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Generated output
+dist/
+coverage/
+
+# Editor and operating-system files
+.DS_Store
+.vscode/
+*.log
