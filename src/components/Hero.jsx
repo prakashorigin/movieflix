@@ -1,70 +1,233 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { getBackdropUrl } from "../services/movieApi";
-
+import { getBackdropUrl, getPosterUrl } from "../services/movieApi";
 import { useMovieContext } from "../hooks/useMovieContext";
 
-function Hero({ movie }) {
+function Hero({ movies = [] }) {
   const { toggleWatchlist, isInWatchlist } = useMovieContext();
 
-  const watchlisted = isInWatchlist(movie.id);
+  const [currentIndex, setCurrentIndex] = useState(0);
+
+  // ======================================
+  // SHOW ONLY 5 FEATURED MOVIES
+  // ======================================
+
+  const featuredMovies = movies
+    .filter((movie) => movie.backdrop_path)
+    .slice(0, 5);
+
+  // ======================================
+  // KEEP INDEX VALID
+  // ======================================
+
+  useEffect(() => {
+    if (currentIndex >= featuredMovies.length) {
+      setCurrentIndex(0);
+    }
+  }, [featuredMovies.length, currentIndex]);
+
+  // ======================================
+  // CURRENT MOVIE
+  // ======================================
+
+  const movie = featuredMovies[currentIndex];
+
+  // ======================================
+  // NEXT SLIDE
+  // ======================================
+
+  const nextSlide = () => {
+    if (featuredMovies.length === 0) return;
+
+    setCurrentIndex((previousIndex) => {
+      return previousIndex === featuredMovies.length - 1
+        ? 0
+        : previousIndex + 1;
+    });
+  };
+
+  // ======================================
+  // PREVIOUS SLIDE
+  // ======================================
+
+  const previousSlide = () => {
+    if (featuredMovies.length === 0) return;
+
+    setCurrentIndex((previousIndex) => {
+      return previousIndex === 0
+        ? featuredMovies.length - 1
+        : previousIndex - 1;
+    });
+  };
+
+  const selectSlide = (index) => {
+    setCurrentIndex(index);
+  };
+
+  // ======================================
+  // AUTO SLIDE
+  // ======================================
+
+  useEffect(() => {
+    if (featuredMovies.length <= 1) return;
+
+    const interval = setInterval(() => {
+      setCurrentIndex((previousIndex) => {
+        return previousIndex === featuredMovies.length - 1
+          ? 0
+          : previousIndex + 1;
+      });
+    }, 7000);
+
+    return () => clearInterval(interval);
+  }, [featuredMovies.length]);
+
+  // ======================================
+  // NO MOVIES
+  // ======================================
+
+  if (!movie) {
+    return null;
+  }
+
+  // ======================================
+  // RELEASE YEAR
+  // ======================================
 
   const releaseYear = movie.release_date
     ? movie.release_date.substring(0, 4)
     : "N/A";
 
-  const backdrop = getBackdropUrl(movie.backdrop_path);
+  // ======================================
+  // RATING
+  // ======================================
+
+  const rating = movie.vote_average ? movie.vote_average.toFixed(1) : "N/A";
+
+  // ======================================
+  // WATCHLIST STATUS
+  // ======================================
+
+  const watchlisted = isInWatchlist(movie.id);
+
+  // ======================================
+  // WATCHLIST HANDLER
+  // ======================================
+
+  const handleWatchlist = () => {
+    toggleWatchlist(movie);
+  };
+
+  // ======================================
+  // UI
+  // ======================================
 
   return (
     <section
-      className="hero-movie"
+      className="hero-slider"
       style={{
         backgroundImage: `
           linear-gradient(
             90deg,
-            #0b0b0f 5%,
-            rgba(11,11,15,0.9) 35%,
-            rgba(11,11,15,0.25) 75%,
-            #0b0b0f 100%
+            #09090b 0%,
+            rgba(9, 9, 11, 0.88) 28%,
+            rgba(9, 9, 11, 0.50) 60%,
+            rgba(9, 9, 11, 0.25) 100%
           ),
-          url(${backdrop})
+          linear-gradient(
+            0deg,
+            #09090b 0%,
+            transparent 50%
+          ),
+          url(${getBackdropUrl(movie.backdrop_path)})
         `,
       }}
     >
-      <div className="hero-movie-content">
-        <p className="hero-movie-label">🔥 FEATURED MOVIE</p>
+      {/* ==================================
+          HERO CONTENT
+      ================================== */}
 
-        <h1>{movie.title}</h1>
+      <div className="hero-content" key={movie.id}>
+        <div className="hero-label">🔥 FEATURED MOVIE</div>
 
-        <div className="hero-movie-meta">
+        <h1 className="hero-title">{movie.title}</h1>
+
+        <div className="hero-meta">
           <span>📅 {releaseYear}</span>
 
-          <span>
-            ⭐ {movie.vote_average ? movie.vote_average.toFixed(1) : "N/A"}
-          </span>
+          <span>⭐ {rating}</span>
 
           <span>🎬 Movie</span>
         </div>
 
-        <p className="hero-movie-description">
-          {movie.overview || "Discover this movie on MovieFlix."}
+        <p className="hero-description">
+          {movie.overview ||
+            "Discover this amazing movie and explore its story, characters and adventure."}
         </p>
 
-        <div className="hero-movie-buttons">
-          <Link to={`/movie/${movie.id}`} className="hero-watch-button">
+        {/* ==================================
+            BUTTONS
+        ================================== */}
+
+        <div className="hero-buttons">
+          <Link to={`/movie/${movie.id}`} className="hero-primary-button">
             ▶ View Details
           </Link>
 
           <button
-            className="hero-list-button"
-            onClick={() => {
-              toggleWatchlist(movie);
-            }}
+            type="button"
+            className="hero-secondary-button"
+            onClick={handleWatchlist}
           >
             {watchlisted ? "✓ In Watchlist" : "+ Watchlist"}
           </button>
         </div>
       </div>
+
+      {featuredMovies.length > 1 && (
+        <div className="hero-carousel" aria-label="Featured movie carousel">
+          <div className="hero-carousel-controls">
+            <button
+              type="button"
+              className="hero-carousel-button"
+              onClick={previousSlide}
+            >
+              <span aria-hidden="true">←</span> Previous
+            </button>
+
+            <button
+              type="button"
+              className="hero-carousel-button"
+              onClick={nextSlide}
+            >
+              Next <span aria-hidden="true">→</span>
+            </button>
+          </div>
+
+          <div className="hero-filmstrip" aria-label="Choose a featured movie">
+            {featuredMovies.map((featuredMovie, index) => (
+              <button
+                type="button"
+                key={featuredMovie.id}
+                className={
+                  index === currentIndex
+                    ? "hero-movie-picker is-current"
+                    : "hero-movie-picker"
+                }
+                onClick={() => selectSlide(index)}
+                aria-pressed={index === currentIndex}
+              >
+                <img
+                  src={getPosterUrl(featuredMovie.poster_path, "w185")}
+                  alt=""
+                />
+                <span>{featuredMovie.title}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
