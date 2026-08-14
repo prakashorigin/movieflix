@@ -14,34 +14,7 @@ MovieFlix is a React and Express movie-discovery app that retrieves current cata
 - Local favorites/watchlist UI plus Express/MongoDB APIs for accounts, favorites, watchlists, and reviews
 - Short-lived client response cache and request deduplication to reduce unnecessary API requests
 
-## Architecture
-
-```text
-TMDB API → Express /api/movies proxy → React catalogue/search/discover UI
-                                    ↘ MongoDB for app-specific user data
-```
-
-The TMDB credential stays on the server. Do not put it in a `VITE_*` variable because Vite exposes those values to the browser bundle.
-
-## Run locally
-
-1. Install dependencies.
-
-   ```bash
-   npm install
-   npm --prefix backend install
-   ```
-
-2. Create the environment files.
-
-   ```bash
-   cp .env.example .env
-   cp backend/.env.example backend/.env
-   ```
-
-3. In `backend/.env`, configure `TMDB_READ_ACCESS_TOKEN` (recommended) or `TMDB_API_KEY`, along with `MONGO_URI` and `JWT_SECRET` if you use account APIs. The client only needs `VITE_API_URL` when the API is not at `http://localhost:6001/api`.
-
-4. Start the frontend and backend together.
+. Start the frontend and backend together.
 
    ```bash
    npm run dev
