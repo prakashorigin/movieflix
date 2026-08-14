@@ -1,51 +1,73 @@
-# MovieFlix
+# MovieFlix — TMDB Movie Discovery
 
-MovieFlix is a full-stack movie discovery app powered by TMDB. Browse popular and upcoming titles, search by name or genre, and save favorites and watchlists with a secure Express and MongoDB backend.
+MovieFlix is a React and Express movie-discovery app that retrieves current catalogue data from [TMDB](https://www.themoviedb.org/). It does not ship a static movie dataset: every catalogue page, search, filter, movie detail, trailer, cast list, recommendation, and similar-movie section is requested dynamically through the backend proxy.
 
 ## Features
 
-- Browse popular, top-rated, now-playing, and upcoming movies
-- Search movies and filter them by genre
-- View detailed movie information and trailers
-- Save favorites and maintain a personal watchlist
-- JWT authentication and user reviews
-- Responsive MovieFlix branding, favicon, and mobile-friendly layout
+- Dynamic TMDB now-playing, popular, top-rated, and upcoming carousels
+- Dedicated category pages with infinite scrolling and a **Load more** fallback
+- Search with a 400 ms debounce, URL state, caching, cancellation, and pagination
+- Discover filters for genre, sort, release year, rating, original language, and region
+- Shareable discover URLs and dedicated genre pages
+- Full movie details: trailer modal, cast, key crew, production information, financial data, related movies, and recommendations
+- Responsive, keyboard-accessible sliders and cards with loading, empty, and retry states
+- Local favorites/watchlist UI plus Express/MongoDB APIs for accounts, favorites, watchlists, and reviews
+- Short-lived client response cache and request deduplication to reduce unnecessary API requests
 
-## Tech stack
+## Architecture
 
-- React and Vite
-- Express and Node.js
-- MongoDB and Mongoose
-- TMDB API
+```text
+TMDB API → Express /api/movies proxy → React catalogue/search/discover UI
+                                    ↘ MongoDB for app-specific user data
+```
+
+The TMDB credential stays on the server. Do not put it in a `VITE_*` variable because Vite exposes those values to the browser bundle.
 
 ## Run locally
 
-1. Install dependencies:
+1. Install dependencies.
 
    ```bash
    npm install
    npm --prefix backend install
    ```
 
-2. Copy `backend/.env.example` to `backend/.env` and provide a MongoDB URI, JWT secret, and TMDB credential. During local migration, an existing root `VITE_TMDB_TOKEN` is also accepted by the API, but move it to `backend/.env` before deployment.
-3. Copy `.env.example` to `.env` if the API is not running on `http://localhost:6001/api`.
-4. Start the API and React app together:
+2. Create the environment files.
+
+   ```bash
+   cp .env.example .env
+   cp backend/.env.example backend/.env
+   ```
+
+3. In `backend/.env`, configure `TMDB_READ_ACCESS_TOKEN` (recommended) or `TMDB_API_KEY`, along with `MONGO_URI` and `JWT_SECRET` if you use account APIs. The client only needs `VITE_API_URL` when the API is not at `http://localhost:6001/api`.
+
+4. Start the frontend and backend together.
 
    ```bash
    npm run dev
    ```
 
-The client runs at `http://localhost:5173` and the API runs at `http://localhost:6001` by default.
+The client runs on `http://localhost:5173`; the API runs on `http://localhost:6001` by default.
 
 ## API overview
 
 | Resource | Endpoints |
 | --- | --- |
-| Health | `GET /api/health` |
-| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` |
-| Movies | `GET /api/movies/popular`, `/top-rated`, `/now-playing`, `/upcoming`, `/search`, `/discover`, `/genres`, `/:movieId` |
-| Favorites | `GET`, `POST /api/favorites`; `DELETE /api/favorites/:movieId` |
-| Watchlist | `GET`, `POST /api/watchlist`; `PATCH`, `DELETE /api/watchlist/:movieId` |
-| Reviews | `GET /api/reviews/:movieId`; authenticated `POST`, `PUT`, `DELETE` on the same path |
+| Catalogue | `GET /api/movies/popular`, `/top-rated`, `/now-playing`, `/upcoming` |
+| Search and discover | `GET /api/movies/search?query=…`, `/discover?genre=…&year=…&rating=…&sortBy=…` |
+| Movie information | `GET /api/movies/:movieId`, `/:movieId/credits`, `/:movieId/videos`, `/:movieId/similar`, `/:movieId/recommendations` |
+| Genres | `GET /api/movies/genres` |
+| Account data | Auth, favorites, watchlist, and review routes under `/api` |
 
-All saved-list and review write endpoints require `Authorization: Bearer <token>`. Add a movie by posting either a TMDB movie object under `movie` or an object containing `id`/`movieId` and `title`.
+TMDB delivers results in pages. MovieFlix appends each available page and deduplicates by TMDB movie ID; it does not download or claim to contain TMDB’s entire catalogue.
+
+## Verification
+
+```bash
+npm run build
+npm run lint
+```
+
+## TMDB attribution
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.

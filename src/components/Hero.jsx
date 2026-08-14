@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { getBackdropUrl, getPosterUrl } from "../services/movieApi";
+import { getBackdropUrl, getMovieVideos, getPosterUrl } from "../services/movieApi";
 import { useMovieContext } from "../hooks/useMovieContext";
+import TrailerModal from "./TrailerModal";
 
-function Hero({ movies = [] }) {
+function Hero({ movies = [], loading = false }) {
   const { toggleWatchlist, isInWatchlist } = useMovieContext();
 
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [trailer, setTrailer] = useState(null);
+  const [trailerOpen, setTrailerOpen] = useState(false);
 
   // ======================================
-  // SHOW ONLY 5 FEATURED MOVIES
+  // KEEP A FOCUSED, DYNAMIC FEATURE ROTATION
   // ======================================
 
   const featuredMovies = movies
@@ -32,6 +35,32 @@ function Hero({ movies = [] }) {
   // ======================================
 
   const movie = featuredMovies[currentIndex];
+
+  useEffect(() => {
+    if (!movie?.id) {
+      setTrailer(null);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setTrailer(null);
+
+    getMovieVideos(movie.id, { signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        const videos = data.results || [];
+        setTrailer(
+          videos.find((video) => video.site === "YouTube" && video.official && video.type === "Trailer")
+            || videos.find((video) => video.site === "YouTube" && video.type === "Trailer")
+            || null,
+        );
+      })
+      .catch((error) => {
+        if (error.name !== "AbortError") setTrailer(null);
+      });
+
+    return () => controller.abort();
+  }, [movie?.id]);
 
   // ======================================
   // NEXT SLIDE
@@ -88,7 +117,7 @@ function Hero({ movies = [] }) {
   // ======================================
 
   if (!movie) {
-    return null;
+    return loading ? <section className="hero-loading" aria-label="Loading featured movies" /> : null;
   }
 
   // ======================================
@@ -171,8 +200,18 @@ function Hero({ movies = [] }) {
         ================================== */}
 
         <div className="hero-buttons">
+          <button
+            type="button"
+            className="hero-primary-button"
+            onClick={() => setTrailerOpen(true)}
+            disabled={!trailer}
+            title={trailer ? "Watch trailer" : "Trailer unavailable"}
+          >
+            ▶ Watch trailer
+          </button>
+
           <Link to={`/movie/${movie.id}`} className="hero-primary-button">
-            ▶ View Details
+            View details
           </Link>
 
           <button
@@ -227,6 +266,14 @@ function Hero({ movies = [] }) {
             ))}
           </div>
         </div>
+      )}
+
+      {trailerOpen && (
+        <TrailerModal
+          video={trailer}
+          movieTitle={movie.title}
+          onClose={() => setTrailerOpen(false)}
+        />
       )}
     </section>
   );

@@ -5,6 +5,8 @@ const {
   getMovieCredits,
   getMovieDetails,
   getMovieVideos,
+  getRecommendedMovies,
+  getSimilarMovies,
   getNowPlayingMovies,
   getPopularMovies,
   getTopRatedMovies,
@@ -23,6 +25,8 @@ router.get("/discover", discoverMovies);
 router.get("/genres", getGenres);
 router.get("/:movieId/credits", getMovieCredits);
 router.get("/:movieId/videos", getMovieVideos);
+router.get("/:movieId/similar", getSimilarMovies);
+router.get("/:movieId/recommendations", getRecommendedMovies);
 router.get("/:movieId", getMovieDetails);
 
 module.exports = router;

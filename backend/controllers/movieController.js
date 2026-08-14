@@ -1,14 +1,27 @@
 const { createHttpError, toMovieId } = require("../utils/moviePayload");
 
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
+const MAX_TMDB_PAGE = 500;
+const ALLOWED_DISCOVER_SORTS = new Set([
+  "popularity.desc",
+  "popularity.asc",
+  "vote_average.desc",
+  "vote_average.asc",
+  "primary_release_date.desc",
+  "primary_release_date.asc",
+  "revenue.desc",
+  "revenue.asc",
+  "vote_count.desc",
+  "vote_count.asc",
+]);
 
 function getPage(value) {
   if (value === undefined) return 1;
 
   const page = Number(value);
 
-  if (!Number.isSafeInteger(page) || page < 1 || page > 500) {
-    throw createHttpError("page must be an integer between 1 and 500");
+  if (!Number.isSafeInteger(page) || page < 1 || page > MAX_TMDB_PAGE) {
+    throw createHttpError(`page must be an integer between 1 and ${MAX_TMDB_PAGE}`);
   }
 
   return page;
@@ -53,9 +66,15 @@ async function tmdbRequest(pathname, params = {}) {
     const data = await response.json().catch(() => null);
 
     if (!response.ok) {
+      const upstreamMessages = {
+        401: "TMDB authentication failed. Check the server TMDB credential.",
+        403: "TMDB denied this request.",
+        404: "Movie resource not found",
+        429: "Movie catalogue is busy. Please try again shortly.",
+      };
       const error = createHttpError(
-        response.status === 404 ? "Movie resource not found" : "Movie catalogue service is temporarily unavailable",
-        response.status === 404 ? 404 : 502,
+        upstreamMessages[response.status] || "Movie catalogue service is temporarily unavailable",
+        response.status === 404 ? 404 : response.status === 429 ? 429 : 502,
       );
       error.upstream = data;
       throw error;
@@ -109,13 +128,44 @@ async function searchMovies(req, res) {
 }
 
 async function discoverMovies(req, res) {
-  const genreId = toMovieId(req.query.genre);
+  const genreId = req.query.genre ? toMovieId(req.query.genre) : undefined;
+  const year = req.query.year ? Number(req.query.year) : undefined;
+  const rating = req.query.rating ? Number(req.query.rating) : undefined;
+  const language = typeof req.query.language === "string" ? req.query.language.trim() : "";
+  const region = typeof req.query.region === "string" ? req.query.region.trim().toUpperCase() : "";
+  const sortBy = typeof req.query.sortBy === "string" ? req.query.sortBy : "popularity.desc";
+
+  if (year && (!Number.isSafeInteger(year) || year < 1888 || year > new Date().getFullYear() + 2)) {
+    throw createHttpError("year must be a valid release year");
+  }
+
+  if (rating !== undefined && (!Number.isFinite(rating) || rating < 0 || rating > 10)) {
+    throw createHttpError("rating must be a number between 0 and 10");
+  }
+
+  if (language && !/^[a-z]{2,3}$/i.test(language)) {
+    throw createHttpError("language must be a valid ISO language code");
+  }
+
+  if (region && !/^[A-Z]{2}$/.test(region)) {
+    throw createHttpError("region must be a valid two-letter country code");
+  }
+
+  if (!ALLOWED_DISCOVER_SORTS.has(sortBy)) {
+    throw createHttpError("sortBy is not supported");
+  }
+
   const data = await tmdbRequest("/discover/movie", {
     with_genres: genreId,
-    language: req.query.language || "en-US",
+    language: req.query.displayLanguage || "en-US",
     page: getPage(req.query.page),
-    sort_by: req.query.sortBy || "popularity.desc",
+    primary_release_year: year,
+    "vote_average.gte": rating,
+    with_original_language: language || undefined,
+    region: region || undefined,
+    sort_by: sortBy,
     include_adult: "false",
+    include_video: "false",
   });
   res.json(data);
 }
@@ -152,6 +202,24 @@ async function getMovieVideos(req, res) {
   res.json(data);
 }
 
+async function getSimilarMovies(req, res) {
+  const movieId = toMovieId(req.params.movieId);
+  const data = await tmdbRequest(`/movie/${movieId}/similar`, {
+    language: req.query.language || "en-US",
+    page: getPage(req.query.page),
+  });
+  res.json(data);
+}
+
+async function getRecommendedMovies(req, res) {
+  const movieId = toMovieId(req.params.movieId);
+  const data = await tmdbRequest(`/movie/${movieId}/recommendations`, {
+    language: req.query.language || "en-US",
+    page: getPage(req.query.page),
+  });
+  res.json(data);
+}
+
 module.exports = {
   getPopularMovies,
   getTopRatedMovies,
@@ -163,4 +231,6 @@ module.exports = {
   getMovieDetails,
   getMovieCredits,
   getMovieVideos,
+  getSimilarMovies,
+  getRecommendedMovies,
 };

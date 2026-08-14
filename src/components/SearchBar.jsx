@@ -4,9 +4,10 @@ function SearchBar({ searchTerm, setSearchTerm }) {
       <span className="search-icon">🔍</span>
 
       <input
-        type="text"
+        type="search"
         placeholder="Search movies..."
         value={searchTerm}
+        aria-label="Search movie titles"
         onChange={(event) => {
           setSearchTerm(event.target.value);
         }}
@@ -14,6 +15,7 @@ function SearchBar({ searchTerm, setSearchTerm }) {
 
       {searchTerm && (
         <button
+          type="button"
           className="clear-search"
           onClick={() => setSearchTerm("")}
           aria-label="Clear search"

@@ -1,337 +1,112 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import {
+  getNowPlayingMovies,
   getPopularMovies,
-  searchMovies,
-  getMoviesByGenre,
+  getTopRatedMovies,
+  getUpcomingMovies,
   getGenres,
+  getMoviesByGenre,
+  searchMovies,
 } from "../services/movieApi";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useInfiniteMovies } from "../hooks/useInfiniteMovies";
+import InfiniteMovieGrid from "../components/InfiniteMovieGrid";
 
-import MovieGrid from "../components/MovieGrid";
+const catalogueCategories = {
+  popular: { getMovies: getPopularMovies, title: "Popular Movies" },
+  "top-rated": { getMovies: getTopRatedMovies, title: "Top Rated Movies" },
+  "now-playing": { getMovies: getNowPlayingMovies, title: "Now Playing" },
+  upcoming: { getMovies: getUpcomingMovies, title: "Upcoming Movies" },
+};
 
-function Movies() {
+function Movies({ category: categoryProp }) {
   const [urlSearchParams] = useSearchParams();
-  // ======================================
-  // MOVIES
-  // ======================================
-
-  const [movies, setMovies] = useState([]);
-
-  // ======================================
-  // GENRES
-  // ======================================
-
+  const requestedCategory = categoryProp || urlSearchParams.get("category") || "popular";
+  const category = catalogueCategories[requestedCategory] ? requestedCategory : "popular";
   const [genres, setGenres] = useState([]);
-
-  // ======================================
-  // SEARCH
-  // ======================================
-
-  const [searchQuery, setSearchQuery] = useState("");
-
-  // ======================================
-  // SELECTED GENRE
-  // ======================================
-
-  const [selectedGenre, setSelectedGenre] = useState(
-    () => urlSearchParams.get("genre") || "",
-  );
-
-  // ======================================
-  // PAGE
-  // ======================================
-
-  const [page, setPage] = useState(1);
-
-  // ======================================
-  // TOTAL PAGES
-  // ======================================
-
-  const [totalPages, setTotalPages] = useState(1);
-
-  // ======================================
-  // LOADING
-  // ======================================
-
-  const [loading, setLoading] = useState(true);
-
-  // ======================================
-  // ERROR
-  // ======================================
-
-  const [error, setError] = useState("");
-
-  const [retryKey, setRetryKey] = useState(0);
-
-  // ======================================
-  // LOAD GENRES
-  // ======================================
+  const [searchInput, setSearchInput] = useState("");
+  const [selectedGenre, setSelectedGenre] = useState(() => urlSearchParams.get("genre") || "");
+  const debouncedSearch = useDebouncedValue(searchInput.trim());
 
   useEffect(() => {
-    async function loadGenres() {
-      try {
-        const data = await getGenres();
+    const controller = new AbortController();
+    getGenres({ signal: controller.signal })
+      .then((data) => setGenres(data.genres || []))
+      .catch((error) => {
+        if (error.name !== "AbortError") console.error("Unable to load genres", error);
+      });
 
-        setGenres(data.genres || []);
-      } catch (error) {
-        console.error("Genre error:", error);
-      }
-    }
-
-    loadGenres();
+    return () => controller.abort();
   }, []);
 
-  // ======================================
-  // LOAD MOVIES
-  // ======================================
+  const getPage = useCallback((page, options) => {
+    if (debouncedSearch) return searchMovies(debouncedSearch, page, options);
+    if (selectedGenre) return getMoviesByGenre(selectedGenre, page, options);
+    return catalogueCategories[category].getMovies(page, options);
+  }, [category, debouncedSearch, selectedGenre]);
 
-  useEffect(() => {
-    async function loadMovies() {
-      try {
-        setLoading(true);
+  const collection = useInfiniteMovies({
+    getPage,
+    queryKey: `${category}:${selectedGenre}:${debouncedSearch}`,
+  });
 
-        setError("");
-
-        let data;
-
-        // ===============================
-        // SEARCH
-        // ===============================
-
-        if (searchQuery.trim()) {
-          data = await searchMovies(searchQuery, page);
-        }
-
-        // ===============================
-        // GENRE
-        // ===============================
-        else if (selectedGenre) {
-          data = await getMoviesByGenre(selectedGenre, page);
-        }
-
-        // ===============================
-        // POPULAR
-        // ===============================
-        else {
-          data = await getPopularMovies(page);
-        }
-
-        setMovies(data.results || []);
-
-        setTotalPages(data.total_pages || 1);
-      } catch (error) {
-        console.error("Movie loading error:", error);
-
-        setError(error.message || "Unable to load movies.");
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    loadMovies();
-  }, [searchQuery, selectedGenre, page, retryKey]);
-
-  // ======================================
-  // SEARCH HANDLER
-  // ======================================
-
-  function handleSearch(event) {
-    const value = event.target.value;
-
-    setSearchQuery(value);
-
-    setSelectedGenre("");
-
-    setPage(1);
-  }
-
-  // ======================================
-  // GENRE HANDLER
-  // ======================================
-
-  function handleGenreChange(event) {
-    const value = event.target.value;
-
-    setSelectedGenre(value);
-
-    setSearchQuery("");
-
-    setPage(1);
-  }
-
-  // ======================================
-  // PREVIOUS PAGE
-  // ======================================
-
-  function handlePreviousPage() {
-    if (page > 1) {
-      setPage(page - 1);
-
-      window.scrollTo({
-        top: 0,
-        behavior: "smooth",
-      });
-    }
-  }
-
-  // ======================================
-  // NEXT PAGE
-  // ======================================
-
-  function handleNextPage() {
-    if (page < totalPages) {
-      setPage(page + 1);
-
-      window.scrollTo({
-        top: 0,
-        behavior: "smooth",
-      });
-    }
-  }
+  const resultsTitle = debouncedSearch
+    ? `Search results for “${debouncedSearch}”`
+    : selectedGenre
+      ? `${genres.find((genre) => String(genre.id) === selectedGenre)?.name || "Genre"} movies`
+      : catalogueCategories[category].title;
 
   return (
     <div className="movies-page">
-      {/* ==================================
-          PAGE HEADER
-      ================================== */}
-
       <section className="movies-header">
-        <p className="section-label">Explore Our Collection</p>
-
-        <h1>Movies</h1>
-
+        <p className="section-label">Explore our collection</p>
+        <h1>{catalogueCategories[category].title}</h1>
         <p className="movies-description">
-          Discover popular movies, search for your favorites, and explore movies
-          by genre.
+          Browse fresh TMDB results continuously, or search and filter to find a specific film.
         </p>
       </section>
 
-      {/* ==================================
-          SEARCH + FILTER
-      ================================== */}
-
-      <section className="movie-controls">
-        {/* SEARCH */}
-
+      <section className="movie-controls" aria-label="Movie search and genre filter">
         <div className="movie-search">
-          <span className="search-icon">🔍</span>
-
+          <span className="search-icon" aria-hidden="true">⌕</span>
           <input
-            type="text"
+            type="search"
             placeholder="Search titles…"
-            value={searchQuery}
-            onChange={handleSearch}
+            value={searchInput}
+            onChange={(event) => {
+              setSearchInput(event.target.value);
+              setSelectedGenre("");
+            }}
             aria-label="Search movies by title"
           />
         </div>
 
-        {/* GENRE */}
-
         <div className="genre-filter">
-          <select value={selectedGenre} onChange={handleGenreChange} aria-label="Filter by genre">
-            <option value="">All Genres</option>
-
-            {genres.map((genre) => (
-              <option key={genre.id} value={genre.id}>
-                {genre.name}
-              </option>
-            ))}
+          <select
+            value={selectedGenre}
+            onChange={(event) => {
+              setSelectedGenre(event.target.value);
+              setSearchInput("");
+            }}
+            aria-label="Filter by genre"
+          >
+            <option value="">All genres</option>
+            {genres.map((genre) => <option key={genre.id} value={genre.id}>{genre.name}</option>)}
           </select>
         </div>
       </section>
 
-      {/* ==================================
-          RESULT INFORMATION
-      ================================== */}
-
       <section className="movie-results-header">
         <div>
-          <h2>
-            {searchQuery
-              ? `Search results for "${searchQuery}"`
-              : selectedGenre
-                ? "Movies by Genre"
-                : "Popular Movies"}
-          </h2>
-
-          <p>
-            Page {page} of {totalPages}
-          </p>
+          <h2>{resultsTitle}</h2>
+          <p>New pages load automatically as you scroll.</p>
         </div>
+        <button type="button" className="refresh-button" onClick={collection.retry}>↻ Refresh</button>
       </section>
 
-      {/* ==================================
-          LOADING
-      ================================== */}
-
-      {loading && (
-        <div className="loading-screen">
-          <div className="loading-spinner"></div>
-
-          <h2>Loading movies...</h2>
-
-          <p>Please wait</p>
-        </div>
-      )}
-
-      {/* ==================================
-          ERROR
-      ================================== */}
-
-      {!loading && error && (
-        <div className="error-screen">
-          <div className="error-icon">⚠️</div>
-
-          <h2>Something went wrong</h2>
-
-          <p>{error}</p>
-
-          <button className="button button-primary" type="button" onClick={() => setRetryKey((key) => key + 1)}>
-            Try again
-          </button>
-        </div>
-      )}
-
-      {/* ==================================
-          NO RESULTS
-      ================================== */}
-
-      {!loading && !error && movies.length === 0 && (
-        <div className="no-results">
-          <div>🎬</div>
-
-          <h2>No movies found</h2>
-
-          <p>Try another search or genre.</p>
-        </div>
-      )}
-
-      {/* ==================================
-          MOVIE GRID
-      ================================== */}
-
-      {!loading && !error && movies.length > 0 && <MovieGrid movies={movies} />}
-
-      {/* ==================================
-          PAGINATION
-      ================================== */}
-
-      {!loading && !error && movies.length > 0 && (
-        <div className="pagination">
-          <button onClick={handlePreviousPage} disabled={page === 1}>
-            ← Previous
-          </button>
-
-          <span>
-            Page <strong>{page}</strong> of <strong>{totalPages}</strong>
-          </span>
-
-          <button onClick={handleNextPage} disabled={page >= totalPages}>
-            Next →
-          </button>
-        </div>
-      )}
+      <InfiniteMovieGrid collection={collection} />
     </div>
   );
 }

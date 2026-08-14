@@ -1,242 +1,162 @@
-import movieFixtures from "../data/movies";
-
 const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:6001/api").replace(/\/$/, "");
 const IMAGE_URL = "https://image.tmdb.org/t/p";
-const useLocalMovieFallback =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_LOCAL_MOVIE_FALLBACK === "true";
+const CACHE_TTL = 5 * 60 * 1000;
 
-const fallbackGenres = [
-  { id: 28, name: "Action" },
-  { id: 12, name: "Adventure" },
-  { id: 16, name: "Animation" },
-  { id: 35, name: "Comedy" },
-  { id: 18, name: "Drama" },
-  { id: 878, name: "Science Fiction" },
-];
+const responseCache = new Map();
+const inFlightRequests = new Map();
 
-const fallbackMovies = movieFixtures.map((movie) => {
-  const genre = fallbackGenres.find(
-    (fallbackGenre) => fallbackGenre.name.toLowerCase() === movie.genre.toLowerCase(),
-  );
-
-  return {
-    ...movie,
-    poster_path: movie.poster,
-    backdrop_path: movie.backdrop,
-    release_date: `${movie.year}-01-01`,
-    vote_average: movie.rating,
-    overview: movie.description,
-    genre_ids: genre ? [genre.id] : [],
-    genres: genre ? [genre] : [],
-    runtime: Number.parseInt(movie.duration, 10) * 60 || 120,
-    tagline: "Available while the movie catalogue reconnects.",
-    videos: { results: [] },
-  };
-});
-
-function createFallbackPage(results) {
-  return {
-    page: 1,
-    results,
-    total_pages: 1,
-    total_results: results.length,
-  };
+function cacheKey(endpoint) {
+  return `${API_URL}${endpoint}`;
 }
 
-function getFallbackResponse(endpoint) {
-  const [pathname, queryString = ""] = endpoint.split("?");
-  const query = new URLSearchParams(queryString);
+function getCachedResponse(key) {
+  const cached = responseCache.get(key);
 
-  if (pathname === "/movies/genres") {
-    return { genres: fallbackGenres };
+  if (!cached || Date.now() - cached.createdAt > CACHE_TTL) {
+    responseCache.delete(key);
+    return null;
   }
 
-  if (pathname === "/movies/popular") {
-    return createFallbackPage(fallbackMovies);
-  }
-
-  if (pathname === "/movies/top-rated") {
-    return createFallbackPage(
-      [...fallbackMovies].sort((firstMovie, secondMovie) => secondMovie.vote_average - firstMovie.vote_average),
-    );
-  }
-
-  if (pathname === "/movies/now-playing") {
-    return createFallbackPage(
-      fallbackMovies.filter((movie) => movie.category === "Trending" || movie.category === "Latest"),
-    );
-  }
-
-  if (pathname === "/movies/upcoming") {
-    return createFallbackPage(
-      fallbackMovies.filter((movie) => movie.category === "Latest" || movie.category === "Trending"),
-    );
-  }
-
-  if (pathname === "/movies/search") {
-    const searchTerm = (query.get("query") || "").trim().toLowerCase();
-    return createFallbackPage(
-      fallbackMovies.filter((movie) => movie.title.toLowerCase().includes(searchTerm)),
-    );
-  }
-
-  if (pathname === "/movies/discover") {
-    const genreId = Number(query.get("genre"));
-    return createFallbackPage(
-      fallbackMovies.filter((movie) => movie.genre_ids.includes(genreId)),
-    );
-  }
-
-  const detailsMatch = pathname.match(/^\/movies\/(\d+)$/);
-  if (detailsMatch) {
-    const movie = fallbackMovies.find((item) => item.id === Number(detailsMatch[1]));
-    if (movie) return movie;
-  }
-
-  if (/^\/movies\/\d+\/(credits|videos)$/.test(pathname)) {
-    return { results: [], cast: [], crew: [] };
-  }
-
-  return null;
+  return cached.data;
 }
 
-// ======================================
-// COMMON API REQUEST
-// ======================================
+function createApiError(status, payload) {
+  const error = new Error(payload?.message || `Movie API error: ${status}`);
+  error.status = status;
+  return error;
+}
 
-async function apiRequest(endpoint) {
-  try {
-    const response = await fetch(`${API_URL}${endpoint}`, {
-      method: "GET",
-      headers: { accept: "application/json" },
-    });
+async function request(endpoint, signal) {
+  const response = await fetch(`${API_URL}${endpoint}`, {
+    method: "GET",
+    headers: { accept: "application/json" },
+    signal,
+  });
+  const payload = await response.json().catch(() => ({}));
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || `Movie API Error: ${response.status}`);
+  if (!response.ok) {
+    throw createApiError(response.status, payload);
+  }
+
+  return payload;
+}
+
+function apiRequest(endpoint, { signal, force = false } = {}) {
+  const key = cacheKey(endpoint);
+
+  if (!force) {
+    const cached = getCachedResponse(key);
+    if (cached) return Promise.resolve(cached);
+
+    if (!signal && inFlightRequests.has(key)) {
+      return inFlightRequests.get(key);
     }
-
-    return response.json();
-  } catch (error) {
-    const fallbackResponse = useLocalMovieFallback && getFallbackResponse(endpoint);
-
-    if (error instanceof TypeError && fallbackResponse) {
-      console.warn("Movie API is unavailable; using local movie previews.");
-      return fallbackResponse;
-    }
-
-    throw error;
   }
+
+  const pendingRequest = request(endpoint, signal).then((data) => {
+    responseCache.set(key, { data, createdAt: Date.now() });
+    return data;
+  });
+
+  if (!signal) {
+    inFlightRequests.set(key, pendingRequest);
+    pendingRequest.then(
+      () => inFlightRequests.delete(key),
+      () => inFlightRequests.delete(key),
+    );
+  }
+
+  return pendingRequest;
 }
 
-// ======================================
-// POPULAR MOVIES
-// ======================================
-
-export async function getPopularMovies(page = 1) {
-  return apiRequest(`/movies/popular?page=${page}`);
+function withPage(endpoint, page) {
+  return `${endpoint}${endpoint.includes("?") ? "&" : "?"}page=${page}`;
 }
 
-// ======================================
-// TOP RATED MOVIES
-// ======================================
+function serialiseParams(params = {}) {
+  const query = new URLSearchParams();
 
-export async function getTopRatedMovies(page = 1) {
-  return apiRequest(`/movies/top-rated?page=${page}`);
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      query.set(key, String(value));
+    }
+  });
+
+  return query.toString();
 }
 
-// ======================================
-// NOW PLAYING
-// ======================================
-
-export async function getNowPlayingMovies(page = 1) {
-  return apiRequest(`/movies/now-playing?page=${page}`);
+export function getPopularMovies(page = 1, options) {
+  return apiRequest(withPage("/movies/popular", page), options);
 }
 
-// ======================================
-// UPCOMING
-// ======================================
-
-export async function getUpcomingMovies(page = 1) {
-  return apiRequest(`/movies/upcoming?page=${page}`);
+export function getTopRatedMovies(page = 1, options) {
+  return apiRequest(withPage("/movies/top-rated", page), options);
 }
 
-// ======================================
-// SEARCH
-// ======================================
-
-export async function searchMovies(query, page = 1) {
-  return apiRequest(`/movies/search?query=${encodeURIComponent(query)}&page=${page}`);
+export function getNowPlayingMovies(page = 1, options) {
+  return apiRequest(withPage("/movies/now-playing", page), options);
 }
 
-// ======================================
-// MOVIES BY GENRE
-// ======================================
-
-export async function getMoviesByGenre(genreId, page = 1) {
-  return apiRequest(`/movies/discover?genre=${genreId}&page=${page}`);
+export function getUpcomingMovies(page = 1, options) {
+  return apiRequest(withPage("/movies/upcoming", page), options);
 }
 
-// ======================================
-// GENRES
-// ======================================
-
-export async function getGenres() {
-  return apiRequest("/movies/genres");
+export function searchMovies(query, page = 1, options) {
+  return apiRequest(`/movies/search?${serialiseParams({ query, page })}`, options);
 }
 
-// ======================================
-// MOVIE DETAILS
-// ======================================
-
-export async function getMovieDetails(movieId) {
-  return apiRequest(`/movies/${movieId}`);
+export function discoverMovies(filters = {}, page = 1, options) {
+  return apiRequest(`/movies/discover?${serialiseParams({ ...filters, page })}`, options);
 }
 
-// ======================================
-// MOVIE CREDITS
-// ======================================
-
-export async function getMovieCredits(movieId) {
-  return apiRequest(`/movies/${movieId}/credits`);
+export function getMoviesByGenre(genreId, page = 1, options) {
+  return discoverMovies({ genre: genreId }, page, options);
 }
 
-// ======================================
-// MOVIE VIDEOS
-// ======================================
-
-export async function getMovieVideos(movieId) {
-  return apiRequest(`/movies/${movieId}/videos`);
+export function getGenres(options) {
+  return apiRequest("/movies/genres", options);
 }
 
-// ======================================
-// POSTER URL
-// ======================================
+export function getMovieDetails(movieId, options) {
+  return apiRequest(`/movies/${movieId}`, options);
+}
+
+export function getMovieCredits(movieId, options) {
+  return apiRequest(`/movies/${movieId}/credits`, options);
+}
+
+export function getMovieVideos(movieId, options) {
+  return apiRequest(`/movies/${movieId}/videos`, options);
+}
+
+export function getSimilarMovies(movieId, page = 1, options) {
+  return apiRequest(withPage(`/movies/${movieId}/similar`, page), options);
+}
+
+export function getRecommendedMovies(movieId, page = 1, options) {
+  return apiRequest(withPage(`/movies/${movieId}/recommendations`, page), options);
+}
+
+export function clearMovieApiCache() {
+  responseCache.clear();
+}
+
+export function getImageUrl(imagePath, size = "w500", fallbackText = "Image unavailable") {
+  if (!imagePath) {
+    return `https://placehold.co/500x750/191923/F2F2F4?text=${encodeURIComponent(fallbackText)}`;
+  }
+
+  if (imagePath.startsWith("http")) {
+    return imagePath;
+  }
+
+  return `${IMAGE_URL}/${size}${imagePath}`;
+}
 
 export function getPosterUrl(posterPath, size = "w500") {
-  if (!posterPath) {
-    return "https://placehold.co/500x750/191923/F2F2F4?text=No+Poster";
-  }
-
-  if (posterPath.startsWith("http")) {
-    return posterPath;
-  }
-
-  return `${IMAGE_URL}/${size}${posterPath}`;
+  return getImageUrl(posterPath, size, "No poster");
 }
 
-// ======================================
-// BACKDROP URL
-// ======================================
-
 export function getBackdropUrl(backdropPath, size = "original") {
-  if (!backdropPath) {
-    return "https://placehold.co/1280x720/191923/F2F2F4?text=MovieFlix";
-  }
-
-  if (backdropPath.startsWith("http")) {
-    return backdropPath;
-  }
-
-  return `${IMAGE_URL}/${size}${backdropPath}`;
+  return getImageUrl(backdropPath, size, "MovieFlix");
 }
